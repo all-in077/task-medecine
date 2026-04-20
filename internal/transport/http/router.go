@@ -18,11 +18,18 @@ func NewRouter(taskHandler *httphandlers.TaskHandler, docsHandler *swaggerdocs.H
 
 	api := router.PathPrefix("/api/v1").Subrouter()
 
+	// Tasks
 	api.HandleFunc("/tasks", taskHandler.Create).Methods(http.MethodPost)
 	api.HandleFunc("/tasks", taskHandler.List).Methods(http.MethodGet)
 	api.HandleFunc("/tasks/{id:[0-9]+}", taskHandler.GetByID).Methods(http.MethodGet)
 	api.HandleFunc("/tasks/{id:[0-9]+}", taskHandler.Update).Methods(http.MethodPut)
 	api.HandleFunc("/tasks/{id:[0-9]+}", taskHandler.Delete).Methods(http.MethodDelete)
+
+	// Schedule
+	api.HandleFunc("/tasks/schedule", taskHandler.Schedule).Methods(http.MethodGet)
+
+	// Occurrences
+	api.HandleFunc("/occurrences/{id:[0-9]+}", taskHandler.UpdateOccurrence).Methods(http.MethodPatch)
 
 	return router
 }
