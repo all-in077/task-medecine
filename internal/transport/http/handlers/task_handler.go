@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -31,13 +32,14 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  recurrenceDTOToInput(req.Recurrence),
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, newTaskDTO(created))
+	writeJSON(w, http.StatusCreated, newTaskResponseDTO(created))
 }
 
 func (h *TaskHandler) GetByID(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +55,7 @@ func (h *TaskHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, newTaskDTO(task))
+	writeJSON(w, http.StatusOK, newTaskResponseDTO(task))
 }
 
 func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +81,7 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, newTaskDTO(updated))
+	writeJSON(w, http.StatusOK, newTaskResponseDTO(updated))
 }
 
 func (h *TaskHandler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -104,27 +106,95 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response := make([]taskDTO, 0, len(tasks))
+	response := make([]taskResponseDTO, 0, len(tasks))
 	for i := range tasks {
-		response = append(response, newTaskDTO(&tasks[i]))
+		response = append(response, newTaskResponseDTO(&tasks[i]))
 	}
 
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (h *TaskHandler) Schedule(w http.ResponseWriter, r *http.Request) {
+	from, to, err := parseDateRangeFromQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	occurrences, err := h.usecase.Schedule(r.Context(), from, to)
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	response := make([]occurrenceResponseDTO, 0, len(occurrences))
+	for i := range occurrences {
+		response = append(response, newOccurrenceResponseDTO(&occurrences[i]))
+	}
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *TaskHandler) UpdateOccurrence(w http.ResponseWriter, r *http.Request) {
+	id, err := getIDFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	var req updateOccurrenceDTO
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	updated, err := h.usecase.UpdateOccurrence(r.Context(), id, taskusecase.UpdateOccurrenceInput{
+		Status: req.Status,
+		Note:   req.Note,
+	})
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, newOccurrenceResponseDTO(updated))
+}
+
+func parseDateRangeFromQuery(r *http.Request) (time.Time, time.Time, error) {
+	var from, to time.Time
+
+	if fromStr := r.URL.Query().Get("from"); fromStr != "" {
+		t, err := time.Parse(time.DateOnly, fromStr)
+		if err != nil {
+			return from, to, errors.New("invalid 'from' date, use YYYY-MM-DD format")
+		}
+		from = t
+	}
+
+	if toStr := r.URL.Query().Get("to"); toStr != "" {
+		t, err := time.Parse(time.DateOnly, toStr)
+		if err != nil {
+			return from, to, errors.New("invalid 'to' date, use YYYY-MM-DD format")
+		}
+		to = t
+	}
+
+	return from, to, nil
+}
+
 func getIDFromRequest(r *http.Request) (int64, error) {
 	rawID := mux.Vars(r)["id"]
 	if rawID == "" {
-		return 0, errors.New("missing task id")
+		return 0, errors.New("missing id")
 	}
 
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
-		return 0, errors.New("invalid task id")
+		return 0, errors.New("invalid id")
 	}
 
 	if id <= 0 {
-		return 0, errors.New("invalid task id")
+		return 0, errors.New("invalid id")
 	}
 
 	return id, nil
@@ -161,6 +231,5 @@ func writeError(w http.ResponseWriter, status int, err error) {
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-
 	_ = json.NewEncoder(w).Encode(payload)
 }
